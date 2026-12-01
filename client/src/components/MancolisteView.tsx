@@ -1,12 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  ArrowLeft,
   Check,
+  ChevronRight,
   ExternalLink,
   Gift,
-  Heart,
   Lock,
-  Sparkles,
-  Trash2,
   Trophy,
   Users,
   X,
@@ -16,7 +15,6 @@ import {
   ALBUM_DECADES,
   HINT_COSTS,
   MAX_DAILY_GIFTS,
-  MAX_MANCOLISTA_SIZE,
   TROPHIES,
   TROPHY_REWARD_POINTS,
   getAlbumSections,
@@ -64,10 +62,12 @@ export function MancolisteView({
   onAfterMutate,
 }: MancolisteViewProps) {
   const { data, isLoading, refetch } = trpc.mancolista.listAll.useQuery();
-  const toggleMutation = trpc.mancolista.toggle.useMutation();
   const giftMutation = trpc.mancolista.giftSticker.useMutation();
   const guessMutation = trpc.album.guessPlayer.useMutation();
   const hintMutation = trpc.album.useHint.useMutation();
+
+  // Selected user whose full Mancolista is currently open
+  const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
 
   // Modal state for clicking a player inside another user's Mancolista
   const [activeTarget, setActiveTarget] = useState<{
@@ -85,17 +85,6 @@ export function MancolisteView({
     setShowDropdown(false);
     setJustGifted(false);
   }, [activeTarget?.player.player_id, activeTarget?.recipientUserId]);
-
-  const handleRemove = async (playerId: string) => {
-    try {
-      await toggleMutation.mutateAsync({ playerId });
-      await refetch();
-      await onAfterMutate();
-      toast.success("Rimossa dalla tua Mancolista");
-    } catch (err: any) {
-      toast.error(err?.message || "Errore nella rimozione");
-    }
-  };
 
   const handleGift = async (
     recipientUserId: number,
@@ -201,9 +190,12 @@ export function MancolisteView({
   }
 
   const lists = data?.lists ?? [];
-  const myList = lists.find((l) => l.isSelf);
   const otherLists = lists.filter((l) => !l.isSelf);
   const dailyRemaining = data?.dailyGiftsRemaining ?? MAX_DAILY_GIFTS;
+  const selectedOther =
+    selectedUserId !== null
+      ? otherLists.find((l) => l.userId === selectedUserId) ?? null
+      : null;
 
   const modalPlayer = activeTarget?.player ?? null;
   const modalIsSolved = modalPlayer
@@ -229,9 +221,8 @@ export function MancolisteView({
               Mancoliste & Scambi Giornalieri
             </h3>
             <p className="text-xs font-medium text-gray-700">
-              Inserisci fino a {MAX_MANCOLISTA_SIZE} figurine mancanti con il
-              cuore ❤️ e clicca sulle figurine mancanti degli altri giocatori
-              per indovinarle subito e regalarle (max {MAX_DAILY_GIFTS}/giorno).
+              Clicca sulla mancolista di un giocatore per aprirla completa e
+              regalargli le figurine mancanti (max {MAX_DAILY_GIFTS}/giorno).
             </p>
           </div>
         </div>
@@ -240,179 +231,208 @@ export function MancolisteView({
         </div>
       </div>
 
-      {/* La mia Mancolista */}
-      <section className="bg-white border-4 border-black shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] p-4 space-y-3">
-        <div className="flex items-center justify-between border-b-2 border-black pb-2">
-          <h4 className="font-display font-black uppercase text-base flex items-center gap-2">
-            <Heart className="w-5 h-5 text-rose-600 fill-rose-600" />
-            La tua Mancolista
-          </h4>
-          <span className="font-mono font-bold text-xs bg-amber-400 border-2 border-black px-2 py-0.5">
-            {myList?.items.length ?? 0} / {MAX_MANCOLISTA_SIZE}
-          </span>
-        </div>
-
-        {!myList || myList.items.length === 0 ? (
-          <p className="text-xs text-muted-foreground font-medium py-4 text-center">
-            Non hai ancora aggiunto figurine alla tua Mancolista. Clicca sul
-            cuore ❤️ su qualsiasi figurina non ancora indovinata!
-          </p>
-        ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
-            {myList.items.map((item) => {
-              const p = playersById.get(item.playerId);
-              if (!p) return null;
-              return (
-                <div
-                  key={p.player_id}
-                  className="border-2 border-black bg-gray-50 flex flex-col overflow-hidden shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]"
-                >
-                  <button
-                    type="button"
-                    onClick={() => onSelectPlayer(p)}
-                    className="relative aspect-[3/4] w-full overflow-hidden bg-gray-200"
-                  >
-                    <ProtectedImage
-                      src={p.photo_url}
-                      canvasWidth={210}
-                      canvasHeight={280}
-                    />
-                  </button>
-                  <div className="p-1.5 flex items-center justify-between gap-1 bg-white border-t-2 border-black">
-                    <div className="min-w-0">
-                      <div className="font-black text-[11px] leading-tight">
-                        #{p.numero}
-                      </div>
-                      <div className="text-[10px] font-bold text-gray-600 truncate">
-                        {p.album_decade}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleRemove(p.player_id)}
-                      title="Rimuovi dalla Mancolista"
-                      className="p-1 text-rose-600 hover:bg-rose-50 border border-black"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
       {/* Mancoliste degli altri utenti */}
-      <section className="space-y-4">
-        <h4 className="font-display font-black uppercase text-base flex items-center gap-2">
-          <Users className="w-5 h-5" />
-          Mancoliste degli altri giocatori ({otherLists.length})
-        </h4>
-
-        {otherLists.length === 0 ? (
-          <div className="bg-white border-4 border-black p-6 text-center text-xs font-bold text-muted-foreground uppercase">
-            Nessun altro utente ha inserito figurine in mancolista al momento.
-          </div>
-        ) : (
-          otherLists.map((other) => (
-            <div
-              key={other.userId}
-              className="bg-white border-4 border-black shadow-[5px_5px_0px_0px_rgba(0,0,0,1)] p-4 space-y-3"
+      {selectedOther ? (
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedUserId(null)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-amber-50 border-2 border-black font-display font-black uppercase text-xs shadow-[3px_3px_0px_0px_rgba(0,0,0,1)]"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-black pb-2">
-                <div className="flex items-center gap-2">
-                  <span className="font-display font-black uppercase text-sm bg-black text-white px-2.5 py-0.5">
-                    @{other.username}
-                  </span>
-                  <span className="text-xs font-bold text-gray-600">
-                    {other.solvedCount} figurine sbloccate
-                  </span>
-                </div>
-                <span className="text-xs font-bold uppercase bg-rose-100 text-rose-800 border border-black px-2 py-0.5">
-                  Cerca {other.items.length} figurine
+              <ArrowLeft className="w-4 h-4" />
+              Torna alle Mancoliste
+            </button>
+            <span className="text-xs font-bold uppercase bg-rose-100 text-rose-800 border-2 border-black px-2.5 py-1">
+              Cerca {selectedOther.items.length}{" "}
+              {selectedOther.items.length === 1 ? "figurina" : "figurine"}
+            </span>
+          </div>
+
+          <div className="bg-white border-4 border-black shadow-[5px_5px_0px_0px_rgba(0,0,0,1)] p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-black pb-2">
+              <div className="flex items-center gap-2">
+                <span className="font-display font-black uppercase text-sm bg-black text-white px-2.5 py-0.5">
+                  @{selectedOther.username}
+                </span>
+                <span className="text-xs font-bold text-gray-600">
+                  {selectedOther.solvedCount} figurine sbloccate
                 </span>
               </div>
+              <span className="text-[11px] font-bold uppercase text-gray-500">
+                Mancolista completa
+              </span>
+            </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                {other.items.map((item) => {
-                  const p = playersById.get(item.playerId);
-                  if (!p) return null;
-                  const iHaveSolved = solvedSet.has(p.player_id);
-                  return (
-                    <div
-                      key={p.player_id}
-                      onClick={() =>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {selectedOther.items.map((item) => {
+                const p = playersById.get(item.playerId);
+                if (!p) return null;
+                const iHaveSolved = solvedSet.has(p.player_id);
+                return (
+                  <div
+                    key={p.player_id}
+                    onClick={() =>
+                      setActiveTarget({
+                        player: p,
+                        recipientUserId: selectedOther.userId,
+                        recipientUsername: selectedOther.username,
+                      })
+                    }
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
                         setActiveTarget({
                           player: p,
-                          recipientUserId: other.userId,
-                          recipientUsername: other.username,
-                        })
+                          recipientUserId: selectedOther.userId,
+                          recipientUsername: selectedOther.username,
+                        });
                       }
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          setActiveTarget({
-                            player: p,
-                            recipientUserId: other.userId,
-                            recipientUsername: other.username,
-                          });
-                        }
-                      }}
-                      title={
-                        iHaveSolved
-                          ? `Clicca per vedere o regalare ${p.name} a @${other.username}`
-                          : `Clicca per inserire il nome di questa figurina nel tuo album e regalarla a @${other.username}`
-                      }
-                      className="border-2 border-black p-2 bg-gray-50 hover:bg-amber-50/70 flex items-center gap-2.5 cursor-pointer transition-all shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:-translate-y-0.5 group"
-                    >
-                      <div className="w-12 h-16 flex-shrink-0 border-2 border-black overflow-hidden bg-gray-200 relative">
-                        <ProtectedImage
-                          src={p.photo_url}
-                          canvasWidth={120}
-                          canvasHeight={160}
-                          className="w-full h-full transition-transform duration-200 group-hover:scale-105"
-                        />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="font-bold text-xs uppercase truncate">
-                          {iHaveSolved ? p.name : `Figurina #${p.numero}`}
-                        </div>
-                        <div className="text-[11px] font-bold text-gray-600">
-                          Album {p.album_decade} • #{p.numero}
-                        </div>
-                        {iHaveSolved ? (
-                          <button
-                            type="button"
-                            disabled={
-                              dailyRemaining <= 0 || giftMutation.isPending
-                            }
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleGift(other.userId, p.player_id);
-                            }}
-                            className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-500 hover:bg-emerald-600 text-white text-[11px] font-bold uppercase border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] disabled:opacity-40"
-                          >
-                            <Gift className="w-3 h-3" />
-                            Regala figurina
-                          </button>
-                        ) : (
-                          <div className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 bg-amber-400 group-hover:bg-amber-300 text-black text-[10px] font-black uppercase border border-black shadow-[1px_1px_0px_0px_rgba(0,0,0,1)]">
-                            <Lock className="w-2.5 h-2.5" />
-                            Clicca per indovinare e regalare
-                          </div>
-                        )}
-                      </div>
+                    }}
+                    title={
+                      iHaveSolved
+                        ? `Clicca per vedere o regalare ${p.name} a @${selectedOther.username}`
+                        : `Clicca per inserire il nome di questa figurina nel tuo album e regalarla a @${selectedOther.username}`
+                    }
+                    className="border-2 border-black p-2 bg-gray-50 hover:bg-amber-50/70 flex items-center gap-2.5 cursor-pointer transition-all shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:-translate-y-0.5 group"
+                  >
+                    <div className="w-12 h-16 flex-shrink-0 border-2 border-black overflow-hidden bg-gray-200 relative">
+                      <ProtectedImage
+                        src={p.photo_url}
+                        canvasWidth={120}
+                        canvasHeight={160}
+                        className="w-full h-full transition-transform duration-200 group-hover:scale-105"
+                      />
                     </div>
-                  );
-                })}
-              </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="font-bold text-xs uppercase truncate">
+                        {iHaveSolved ? p.name : `Figurina #${p.numero}`}
+                      </div>
+                      <div className="text-[11px] font-bold text-gray-600">
+                        Album {p.album_decade} • #{p.numero}
+                      </div>
+                      {iHaveSolved ? (
+                        <button
+                          type="button"
+                          disabled={
+                            dailyRemaining <= 0 || giftMutation.isPending
+                          }
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleGift(selectedOther.userId, p.player_id);
+                          }}
+                          className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-500 hover:bg-emerald-600 text-white text-[11px] font-bold uppercase border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] disabled:opacity-40"
+                        >
+                          <Gift className="w-3 h-3" />
+                          Regala figurina
+                        </button>
+                      ) : (
+                        <div className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 bg-amber-400 group-hover:bg-amber-300 text-black text-[10px] font-black uppercase border border-black shadow-[1px_1px_0px_0px_rgba(0,0,0,1)]">
+                          <Lock className="w-2.5 h-2.5" />
+                          Clicca per indovinare e regalare
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-          ))
-        )}
-      </section>
+          </div>
+        </section>
+      ) : (
+        <section className="space-y-4">
+          <h4 className="font-display font-black uppercase text-base flex items-center gap-2">
+            <Users className="w-5 h-5" />
+            Mancoliste degli altri giocatori ({otherLists.length})
+          </h4>
+
+          {otherLists.length === 0 ? (
+            <div className="bg-white border-4 border-black p-6 text-center text-xs font-bold text-muted-foreground uppercase">
+              Nessun altro utente ha inserito figurine in mancolista al momento.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {otherLists.map((other) => {
+                const previewItems = other.items.slice(0, 5);
+                const extraCount = Math.max(0, other.items.length - 5);
+                return (
+                  <div
+                    key={other.userId}
+                    onClick={() => setSelectedUserId(other.userId)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelectedUserId(other.userId);
+                      }
+                    }}
+                    className="bg-white border-4 border-black shadow-[5px_5px_0px_0px_rgba(0,0,0,1)] hover:shadow-[7px_7px_0px_0px_rgba(0,0,0,1)] hover:-translate-y-0.5 hover:bg-amber-50/40 p-4 space-y-3 cursor-pointer transition-all group"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-black pb-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-display font-black uppercase text-sm bg-black text-white px-2.5 py-0.5 truncate">
+                          @{other.username}
+                        </span>
+                        <span className="text-xs font-bold text-gray-600">
+                          {other.solvedCount} sbloccate
+                        </span>
+                      </div>
+                      <span className="text-xs font-bold uppercase bg-rose-100 text-rose-800 border border-black px-2 py-0.5">
+                        {other.items.length}{" "}
+                        {other.items.length === 1 ? "figurina" : "figurine"}
+                      </span>
+                    </div>
+
+                    {/* Anteprima 5 carte */}
+                    <div className="grid grid-cols-5 gap-2">
+                      {previewItems.map((item) => {
+                        const p = playersById.get(item.playerId);
+                        if (!p) return null;
+                        const iHaveSolved = solvedSet.has(p.player_id);
+                        return (
+                          <div
+                            key={p.player_id}
+                            className="border-2 border-black bg-gray-100 overflow-hidden shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] flex flex-col"
+                          >
+                            <div className="relative aspect-[3/4] w-full overflow-hidden bg-gray-200">
+                              <ProtectedImage
+                                src={p.photo_url}
+                                canvasWidth={140}
+                                canvasHeight={186}
+                                className="w-full h-full"
+                              />
+                            </div>
+                            <div className="px-1 py-0.5 bg-white border-t border-black text-center">
+                              <div className="font-black text-[9px] leading-tight truncate">
+                                {iHaveSolved ? p.name : `#${p.numero}`}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1 text-xs font-black uppercase text-gray-700 group-hover:text-black">
+                      <span>
+                        {extraCount > 0
+                          ? `+ altri ${extraCount} giocatori in lista`
+                          : "Anteprima mancolista"}
+                      </span>
+                      <span className="inline-flex items-center gap-1 bg-amber-300 group-hover:bg-amber-400 border-2 border-black px-2.5 py-1 text-[11px] shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]">
+                        Apri & Regala
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Modal per indovinare direttamente dalla Mancolista altrui e regalare subito */}
       {activeTarget && modalPlayer && (
