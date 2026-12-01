@@ -826,8 +826,8 @@ export default function App() {
 
       {/* Single-Page 5 Square Albums Home Selector */}
       {activeTab === "album" && !selectedPlayer && !activeDecade && (
-        <div className="flex-1 overflow-y-auto p-3 sm:p-6 bg-gray-50 flex flex-col justify-center">
-          <div className="max-w-5xl w-full mx-auto space-y-2.5 sm:space-y-4">
+        <div className="flex-1 overflow-y-auto p-3 sm:p-6 bg-gray-50 flex flex-col">
+          <div className="max-w-5xl w-full mx-auto my-auto space-y-2.5 sm:space-y-4">
             <div className="text-center">
               <h2 className="font-display font-black uppercase text-sm sm:text-xl tracking-tight">
                 Scegli l'Album da Aprire
