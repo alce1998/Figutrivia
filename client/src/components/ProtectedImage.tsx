@@ -32,25 +32,42 @@ const MAX_CONCURRENT = 5;
 let activeLoads = 0;
 const queue: Array<() => void> = [];
 
-function enqueueLoad(task: () => void): () => void {
+function enqueueLoad(task: (done: () => void) => void): () => void {
   let removed = false;
+  let started = false;
+  let finished = false;
+
+  const done = () => {
+    if (finished) return;
+    finished = true;
+    nextInQueue();
+  };
+
   const wrapped = () => {
     if (removed) {
-      nextInQueue();
+      done();
       return;
     }
-    task();
+    started = true;
+    task(done);
   };
+
   if (activeLoads < MAX_CONCURRENT) {
     activeLoads++;
-    task();
+    started = true;
+    task(done);
   } else {
     queue.push(wrapped);
   }
+
   return () => {
     removed = true;
-    const idx = queue.indexOf(wrapped);
-    if (idx !== -1) queue.splice(idx, 1);
+    if (!started) {
+      const idx = queue.indexOf(wrapped);
+      if (idx !== -1) queue.splice(idx, 1);
+    } else {
+      done();
+    }
   };
 }
 
@@ -154,9 +171,9 @@ export function ProtectedImage({
 
     let currentImg: HTMLImageElement | null = null;
 
-    const cancelQueue = enqueueLoad(() => {
+    const cancelQueue = enqueueLoad((done) => {
       if (cancelled) {
-        nextInQueue();
+        done();
         return;
       }
 
@@ -181,14 +198,14 @@ export function ProtectedImage({
         triedFallback: boolean
       ) => {
         if (cancelled) {
-          nextInQueue();
+          done();
           return;
         }
         const img = new window.Image();
         currentImg = img;
 
         img.onload = () => {
-          nextInQueue();
+          done();
           if (cancelled) return;
           cacheImage(url, img);
           if (canvasRef.current) {
@@ -199,7 +216,7 @@ export function ProtectedImage({
 
         img.onerror = () => {
           if (cancelled) {
-            nextInQueue();
+            done();
             return;
           }
           if (attempt < 2) {
@@ -215,7 +232,7 @@ export function ProtectedImage({
               return;
             }
           }
-          nextInQueue();
+          done();
           const canvas = canvasRef.current;
           if (canvas) {
             const ctx = canvas.getContext("2d");
