@@ -366,12 +366,20 @@ export default function App() {
   }, [players, solvedSet]);
 
   const coverPlayersByDecade = useMemo(() => {
+    const preferredIds: Partial<Record<AlbumDecadeKey, string>> = {
+      "2010-19": "5947", // Daniele De Rossi
+      "2020-oggi": "255942", // Nicolò Barella
+    };
     const map: Partial<Record<AlbumDecadeKey, FigurinaPlayer>> = {};
     for (const p of players) {
-      const cur = map[p.album_decade];
-      if (!cur || p.numero === 1 || p.serie_a_apps > cur.serie_a_apps) {
-        if (!cur || p.numero === 1) map[p.album_decade] = p;
+      const prefId = preferredIds[p.album_decade];
+      if (prefId && p.player_id === prefId) {
+        map[p.album_decade] = p;
+        continue;
       }
+      const cur = map[p.album_decade];
+      if (prefId && cur?.player_id === prefId) continue;
+      if (!cur || p.numero === 1) map[p.album_decade] = p;
     }
     return map;
   }, [players]);
