@@ -53,6 +53,10 @@ import {
 } from "@/components/GiftRevealModal";
 import { MancolisteView } from "@/components/MancolisteView";
 import {
+  DailyFreePacksModal,
+  DailyMissionsCard,
+} from "@/components/DailyMissionsSection";
+import {
   PackOpeningModal,
   type DrawnPackCard,
 } from "@/components/PackOpeningModal";
@@ -285,6 +289,8 @@ export default function App() {
     decade: AlbumDecadeKey;
     cards: DrawnPackCard[];
   } | null>(null);
+  const [showFreePacksModal, setShowFreePacksModal] = useState(false);
+  const autoShownFreePacksKeyRef = useRef<string | null>(null);
 
   const playersById = useMemo(
     () => new Map(players.map((p) => [p.player_id, p])),
@@ -484,10 +490,27 @@ export default function App() {
     }
   };
 
+  const dailyState = albumState?.daily ?? null;
+  const freePacksRemaining = dailyState?.freePacksRemaining ?? 0;
+
+  useEffect(() => {
+    if (!user || !dailyState) return;
+    const key = `${user.id}:${dailyState.dateKey}`;
+    if (
+      dailyState.freePacksRemaining > 0 &&
+      autoShownFreePacksKeyRef.current !== key &&
+      !openedPack
+    ) {
+      autoShownFreePacksKeyRef.current = key;
+      setShowFreePacksModal(true);
+    }
+  }, [user, dailyState, openedPack]);
+
   const handleBuyPack = async (decade: AlbumDecadeKey) => {
     if (!requireAuth()) return;
     try {
       const res = await buyPackMutation.mutateAsync({ decade });
+      setShowFreePacksModal(false);
       const mapped: DrawnPackCard[] = [];
       for (const c of res.cards) {
         const p = playersById.get(c.playerId);
@@ -558,6 +581,12 @@ export default function App() {
           `🏆 ${selectedPlayer.name} sbloccato! +${res.pointsAwarded} pt${pctStr}`,
           { duration: 4500 }
         );
+        if ((res as any).dailyRewardAwarded > 0) {
+          toast.success(
+            `🎯 Missioni giornaliere completate! +${(res as any).dailyRewardAwarded} ⭐ Punti Indizio!`,
+            { duration: 5000 }
+          );
+        }
         for (const tid of res.newlyUnlockedTrophies) {
           const t = TROPHIES.find((x) => x.id === tid);
           if (t) {
@@ -963,15 +992,39 @@ export default function App() {
                         </div>
                       </div>
 
-                      <div className="w-full py-1 bg-black group-hover:bg-gray-900 text-amber-400 font-display font-black uppercase text-[10px] sm:text-xs border border-black flex items-center justify-center gap-1">
-                        <PackageOpen className="w-3 h-3 text-emerald-400" />
-                        <span>Sbusta ({PACK_COST} ⭐)</span>
+                      <div
+                        className={`w-full py-1 font-display font-black uppercase text-[10px] sm:text-xs border border-black flex items-center justify-center gap-1 ${
+                          freePacksRemaining > 0
+                            ? "bg-emerald-500 group-hover:bg-emerald-600 text-white"
+                            : "bg-black group-hover:bg-gray-900 text-amber-400"
+                        }`}
+                      >
+                        <PackageOpen
+                          className={`w-3 h-3 ${
+                            freePacksRemaining > 0
+                              ? "text-white"
+                              : "text-emerald-400"
+                          }`}
+                        />
+                        <span>
+                          {freePacksRemaining > 0
+                            ? `Sbusta GRATIS (${freePacksRemaining})`
+                            : `Sbusta (${PACK_COST} ⭐)`}
+                        </span>
                       </div>
                     </button>
                   );
                 })}
               </div>
             </div>
+
+            {/* Missioni Giornaliere */}
+            <DailyMissionsCard
+              daily={dailyState}
+              isLoggedIn={Boolean(user)}
+              onRequireAuth={() => setAuthModalOpen(true)}
+              onOpenFreePacks={() => setShowFreePacksModal(true)}
+            />
           </div>
         </div>
       )}
@@ -1010,12 +1063,24 @@ export default function App() {
                     type="button"
                     disabled={buyPackMutation.isPending}
                     onClick={() => handleBuyPack(activeDecade)}
-                    title={`Sbusta un pacchetto da ${PACK_SIZE} figurine di questo album (${PACK_COST} pt)`}
-                    className="px-2 py-0.5 bg-amber-400 hover:bg-amber-300 text-black font-display font-black uppercase text-[10px] sm:text-xs border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    title={
+                      freePacksRemaining > 0
+                        ? `Sbusta gratis (${freePacksRemaining} rimasti oggi)`
+                        : `Sbusta un pacchetto da ${PACK_SIZE} figurine di questo album (${PACK_COST} pt)`
+                    }
+                    className={`px-2 py-0.5 font-display font-black uppercase text-[10px] sm:text-xs border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
+                      freePacksRemaining > 0
+                        ? "bg-emerald-500 hover:bg-emerald-600 text-white"
+                        : "bg-amber-400 hover:bg-amber-300 text-black"
+                    }`}
                   >
                     <PackageOpen className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">Pacchetto</span>
-                    <span>({PACK_COST}⭐)</span>
+                    <span>
+                      {freePacksRemaining > 0
+                        ? `(GRATIS)`
+                        : `(${PACK_COST}⭐)`}
+                    </span>
                   </button>
                   <span className="font-mono font-black text-xs bg-black text-amber-400 px-2 py-0.5 border border-black">
                     {solvedByDecade[activeDecade]}/{totalsByDecade[activeDecade]}{" "}
@@ -1586,11 +1651,21 @@ export default function App() {
         onClose={() => setReportPlayer(null)}
       />
 
+      {showFreePacksModal && freePacksRemaining > 0 && !openedPack && (
+        <DailyFreePacksModal
+          freePacksRemaining={freePacksRemaining}
+          isOpening={buyPackMutation.isPending}
+          onSelectDecade={(dec) => handleBuyPack(dec)}
+          onClose={() => setShowFreePacksModal(false)}
+        />
+      )}
+
       {openedPack && (
         <PackOpeningModal
           decade={openedPack.decade}
           cards={openedPack.cards}
           currentPoints={currentPoints}
+          freePacksRemaining={freePacksRemaining}
           isBuyingAnother={buyPackMutation.isPending}
           onBuyAnother={(dec) => handleBuyPack(dec)}
           onClose={() => setOpenedPack(null)}

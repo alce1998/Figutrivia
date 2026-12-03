@@ -30,6 +30,7 @@ interface PackOpeningModalProps {
   decade: AlbumDecadeKey;
   cards: DrawnPackCard[];
   currentPoints: number;
+  freePacksRemaining?: number;
   isBuyingAnother: boolean;
   onBuyAnother: (decade: AlbumDecadeKey) => void;
   onClose: () => void;
@@ -55,6 +56,7 @@ export function PackOpeningModal({
   decade,
   cards,
   currentPoints,
+  freePacksRemaining = 0,
   isBuyingAnother,
   onBuyAnother,
   onClose,
@@ -533,7 +535,7 @@ export function PackOpeningModal({
 
               <button
                 type="button"
-                disabled={currentPoints < PACK_COST || isBuyingAnother}
+                disabled={(freePacksRemaining <= 0 && currentPoints < PACK_COST) || isBuyingAnother}
                 onClick={() => onBuyAnother(decade)}
                 className={`flex-1 px-4 py-2 ${
                   packDecadeInfo?.badgeColor ?? "bg-amber-400"
@@ -543,7 +545,9 @@ export function PackOpeningModal({
                 <span>
                   {isBuyingAnother
                     ? "Apertura in corso..."
-                    : `Altro Pacchetto ${packDecadeInfo?.label ?? decade} (⭐ ${PACK_COST} pt)`}
+                    : freePacksRemaining > 0
+                      ? `Altro Pacchetto ${packDecadeInfo?.label ?? decade} (GRATIS • ${freePacksRemaining} rim.)`
+                      : `Altro Pacchetto ${packDecadeInfo?.label ?? decade} (⭐ ${PACK_COST} pt)`}
                 </span>
               </button>
 

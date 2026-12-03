@@ -107,3 +107,24 @@ export const figutriviaErrorReports = mysqlTable("figutrivia_error_reports", {
   emailSent: int("emailSent").default(0).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
+
+export const figutriviaDailyState = mysqlTable(
+  "figutrivia_daily_state",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    userId: int("userId").notNull(),
+    dateKey: varchar("dateKey", { length: 10 }).notNull(), // YYYY-MM-DD (Europe/Rome)
+    loginCompleted: int("loginCompleted").default(1).notNull(),
+    freePacksUsed: int("freePacksUsed").default(0).notNull(),
+    guessesCount: int("guessesCount").default(0).notNull(),
+    rewardClaimed: int("rewardClaimed").default(0).notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({
+    userDateUnique: uniqueIndex("figutrivia_daily_user_date_idx").on(
+      t.userId,
+      t.dateKey
+    ),
+  })
+);

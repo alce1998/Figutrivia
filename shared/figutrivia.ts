@@ -72,6 +72,10 @@ export const MAX_DAILY_GIFTS = 5;
 export const PACK_COST = 20;
 export const PACK_SIZE = 5;
 export const TROPHY_REWARD_POINTS = 100;
+export const DAILY_FREE_PACKS = 2;
+export const DAILY_MISSION_GUESS_TARGET = 3;
+export const DAILY_MISSION_GIFT_TARGET = 5;
+export const DAILY_MISSIONS_REWARD_POINTS = 50;
 
 /**
  * Calcola i punti indizio guadagnati indovinando un giocatore in base alla sezione dell'album:

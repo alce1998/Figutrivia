@@ -121,6 +121,22 @@ export async function ensureFiguTriviaTables(db: ReturnType<typeof drizzle>) {
       createdAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
     )`)
   );
+
+  await db.execute(
+    sql.raw(`
+    CREATE TABLE IF NOT EXISTS figutrivia_daily_state (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      userId INT NOT NULL,
+      dateKey VARCHAR(10) NOT NULL,
+      loginCompleted INT NOT NULL DEFAULT 1,
+      freePacksUsed INT NOT NULL DEFAULT 0,
+      guessesCount INT NOT NULL DEFAULT 0,
+      rewardClaimed INT NOT NULL DEFAULT 0,
+      createdAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY figutrivia_daily_user_date_idx (userId, dateKey)
+    )`)
+  );
 }
 
 export function hashPassword(password: string): string {

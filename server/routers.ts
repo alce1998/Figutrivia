@@ -1,9 +1,10 @@
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import nodemailer from "nodemailer";
 import { z } from "zod";
 import {
   figutriviaAchievements,
+  figutriviaDailyState,
   figutriviaErrorReports,
   figutriviaMancolista,
   figutriviaMancolistaGifts,
@@ -14,6 +15,10 @@ import {
 import { COOKIE_NAME } from "../shared/const";
 import {
   ALBUM_DECADES,
+  DAILY_FREE_PACKS,
+  DAILY_MISSIONS_REWARD_POINTS,
+  DAILY_MISSION_GIFT_TARGET,
+  DAILY_MISSION_GUESS_TARGET,
   HINT_COSTS,
   MAX_DAILY_GIFTS,
   MAX_MANCOLISTA_SIZE,
@@ -39,6 +44,119 @@ function getRomeDateString(): string {
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
+}
+
+async function getOrCreateDailyState(
+  db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
+  userId: number,
+  dateKey: string
+) {
+  const existing = await db
+    .select()
+    .from(figutriviaDailyState)
+    .where(
+      and(
+        eq(figutriviaDailyState.userId, userId),
+        eq(figutriviaDailyState.dateKey, dateKey)
+      )
+    )
+    .limit(1);
+  if (existing.length > 0) return existing[0];
+
+  try {
+    await db.insert(figutriviaDailyState).values({
+      userId,
+      dateKey,
+      loginCompleted: 1,
+      freePacksUsed: 0,
+      guessesCount: 0,
+      rewardClaimed: 0,
+    });
+  } catch {
+    // Ignore duplicate key race condition
+  }
+
+  const created = await db
+    .select()
+    .from(figutriviaDailyState)
+    .where(
+      and(
+        eq(figutriviaDailyState.userId, userId),
+        eq(figutriviaDailyState.dateKey, dateKey)
+      )
+    )
+    .limit(1);
+  return created[0];
+}
+
+async function maybeAwardDailyMissionsReward(
+  db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
+  userId: number,
+  dateKey: string,
+  giftsTodayCount?: number
+): Promise<number> {
+  const daily = await getOrCreateDailyState(db, userId, dateKey);
+  if (!daily || daily.rewardClaimed === 1) return 0;
+
+  let giftsCount = giftsTodayCount;
+  if (giftsCount === undefined) {
+    const giftsRows = await db
+      .select({ cnt: sql<number>`COUNT(*)` })
+      .from(figutriviaMancolistaGifts)
+      .where(
+        and(
+          eq(figutriviaMancolistaGifts.senderUserId, userId),
+          eq(figutriviaMancolistaGifts.giftDate, dateKey)
+        )
+      );
+    giftsCount = Number(giftsRows[0]?.cnt ?? 0);
+  }
+
+  const allCompleted =
+    daily.loginCompleted >= 1 &&
+    daily.guessesCount >= DAILY_MISSION_GUESS_TARGET &&
+    giftsCount >= DAILY_MISSION_GIFT_TARGET;
+
+  if (!allCompleted) return 0;
+
+  const updateRes = await db
+    .update(figutriviaDailyState)
+    .set({ rewardClaimed: 1 })
+    .where(
+      and(
+        eq(figutriviaDailyState.id, daily.id),
+        eq(figutriviaDailyState.rewardClaimed, 0)
+      )
+    );
+
+  const affected = Number(
+    (updateRes as unknown as Array<{ affectedRows?: number }>)?.[0]
+      ?.affectedRows ?? 0
+  );
+  if (affected === 0) return 0;
+
+  const ptsRows = await db
+    .select()
+    .from(figutriviaPoints)
+    .where(eq(figutriviaPoints.userId, userId))
+    .limit(1);
+  if (ptsRows.length > 0) {
+    await db
+      .update(figutriviaPoints)
+      .set({
+        points: ptsRows[0].points + DAILY_MISSIONS_REWARD_POINTS,
+        totalEarned: ptsRows[0].totalEarned + DAILY_MISSIONS_REWARD_POINTS,
+      })
+      .where(eq(figutriviaPoints.userId, userId));
+  } else {
+    await db.insert(figutriviaPoints).values({
+      userId,
+      points: DAILY_MISSIONS_REWARD_POINTS,
+      totalEarned: DAILY_MISSIONS_REWARD_POINTS,
+    });
+  }
+
+  return DAILY_MISSIONS_REWARD_POINTS;
 }
 
 async function evaluateAndUnlockTrophies(
@@ -213,6 +331,7 @@ export const appRouter = router({
         discoveryRows,
         allUsersRows,
         receivedGiftsRows,
+        dailyRowInitial,
       ] = await Promise.all([
         db
           .select()
@@ -259,6 +378,7 @@ export const appRouter = router({
           .select()
           .from(figutriviaMancolistaGifts)
           .where(eq(figutriviaMancolistaGifts.recipientUserId, ctx.user.id)),
+        getOrCreateDailyState(db, ctx.user.id, today),
       ]);
 
       const usernameById = new Map(allUsersRows.map((u) => [u.id, u.username]));
@@ -268,6 +388,17 @@ export const appRouter = router({
       }
 
       const dailyGiftsUsed = Number(giftsTodayRows[0]?.cnt ?? 0);
+      const dailyRewardJustAwarded = await maybeAwardDailyMissionsReward(
+        db,
+        ctx.user.id,
+        today,
+        dailyGiftsUsed
+      );
+      const dailyFreePacksUsed = dailyRowInitial?.freePacksUsed ?? 0;
+      const dailyGuessesToday = dailyRowInitial?.guessesCount ?? 0;
+      const dailyRewardClaimed =
+        (dailyRowInitial?.rewardClaimed ?? 0) === 1 ||
+        dailyRewardJustAwarded > 0;
 
       const progressList = progressRows.map((p) => ({
         playerId: p.playerId,
@@ -308,8 +439,8 @@ export const appRouter = router({
 
       return {
         progress: progressList,
-        points: pointsRows[0]?.points ?? 0,
-        totalEarned: pointsRows[0]?.totalEarned ?? 0,
+        points: (pointsRows[0]?.points ?? 0) + dailyRewardJustAwarded,
+        totalEarned: (pointsRows[0]?.totalEarned ?? 0) + dailyRewardJustAwarded,
         achievements: achRows.map((a) => ({
           achievementId: a.achievementId,
           unlockedAt: a.unlockedAt,
@@ -317,6 +448,21 @@ export const appRouter = router({
         mancolista: mancoRows.map((m) => m.playerId),
         dailyGiftsUsed,
         dailyGiftsRemaining: Math.max(0, MAX_DAILY_GIFTS - dailyGiftsUsed),
+        daily: {
+          dateKey: today,
+          freePacksRemaining: Math.max(0, DAILY_FREE_PACKS - dailyFreePacksUsed),
+          freePacksTotal: DAILY_FREE_PACKS,
+          loginDone: true,
+          guessesToday: dailyGuessesToday,
+          guessTarget: DAILY_MISSION_GUESS_TARGET,
+          giftsToday: dailyGiftsUsed,
+          giftTarget: DAILY_MISSION_GIFT_TARGET,
+          allCompleted:
+            dailyGuessesToday >= DAILY_MISSION_GUESS_TARGET &&
+            dailyGiftsUsed >= DAILY_MISSION_GIFT_TARGET,
+          rewardClaimed: dailyRewardClaimed,
+          rewardPoints: DAILY_MISSIONS_REWARD_POINTS,
+        },
         totalUsers: Number(usersCountRows[0]?.cnt ?? 1) || 1,
         discoveryCounts,
         receivedGifts: receivedGiftsRows.map((g) => ({
@@ -445,6 +591,21 @@ export const appRouter = router({
           getDiscoveryStatsForPlayer(db, player.player_id),
         ]);
 
+        // Aggiorna missione giornaliera "trova 3 giocatori"
+        const today = getRomeDateString();
+        const daily = await getOrCreateDailyState(db, ctx.user.id, today);
+        if (daily) {
+          await db
+            .update(figutriviaDailyState)
+            .set({ guessesCount: sql`${figutriviaDailyState.guessesCount} + 1` })
+            .where(eq(figutriviaDailyState.id, daily.id));
+        }
+        const dailyRewardAwarded = await maybeAwardDailyMissionsReward(
+          db,
+          ctx.user.id,
+          today
+        );
+
         const trophyBonus =
           newlyUnlockedTrophies.length * TROPHY_REWARD_POINTS;
 
@@ -453,7 +614,8 @@ export const appRouter = router({
           alreadySolved: false,
           pointsAwarded: awarded,
           trophyBonusPoints: trophyBonus,
-          newPoints: currentPoints + awarded + trophyBonus,
+          dailyRewardAwarded,
+          newPoints: currentPoints + awarded + trophyBonus + dailyRewardAwarded,
           newlyUnlockedTrophies,
           discoveryStats,
         };
@@ -643,6 +805,38 @@ export const appRouter = router({
         const db = await getDb();
         if (!db) throw new Error("Database not available");
 
+        const today = getRomeDateString();
+        const daily = await getOrCreateDailyState(db, ctx.user.id, today);
+
+        let wasFree = false;
+        let freePacksRemaining = Math.max(
+          0,
+          DAILY_FREE_PACKS - (daily?.freePacksUsed ?? 0)
+        );
+
+        if (daily && daily.freePacksUsed < DAILY_FREE_PACKS) {
+          const freeRes = await db
+            .update(figutriviaDailyState)
+            .set({ freePacksUsed: sql`${figutriviaDailyState.freePacksUsed} + 1` })
+            .where(
+              and(
+                eq(figutriviaDailyState.id, daily.id),
+                lt(figutriviaDailyState.freePacksUsed, DAILY_FREE_PACKS)
+              )
+            );
+          const affected = Number(
+            (freeRes as unknown as Array<{ affectedRows?: number }>)?.[0]
+              ?.affectedRows ?? 0
+          );
+          if (affected === 1) {
+            wasFree = true;
+            freePacksRemaining = Math.max(
+              0,
+              DAILY_FREE_PACKS - (daily.freePacksUsed + 1)
+            );
+          }
+        }
+
         const ptsRows = await db
           .select()
           .from(figutriviaPoints)
@@ -650,18 +844,21 @@ export const appRouter = router({
           .limit(1);
         const currentPoints = ptsRows[0]?.points ?? 0;
 
-        if (currentPoints < PACK_COST) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: `Punti indizio insufficienti! Servono ${PACK_COST} pt per aprire un pacchetto (hai ${currentPoints} pt).`,
-          });
-        }
+        let nextPoints = currentPoints;
+        if (!wasFree) {
+          if (currentPoints < PACK_COST) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: `Punti indizio insufficienti! Servono ${PACK_COST} pt per aprire un pacchetto (hai ${currentPoints} pt).`,
+            });
+          }
 
-        const nextPoints = currentPoints - PACK_COST;
-        await db
-          .update(figutriviaPoints)
-          .set({ points: nextPoints })
-          .where(eq(figutriviaPoints.userId, ctx.user.id));
+          nextPoints = currentPoints - PACK_COST;
+          await db
+            .update(figutriviaPoints)
+            .set({ points: nextPoints })
+            .where(eq(figutriviaPoints.userId, ctx.user.id));
+        }
 
         // Estrai 5 figurine casuali con probabilità uniforme SOLO tra i giocatori dell'album scelto
         const decadePlayers = getAllPlayers().filter(
@@ -761,6 +958,8 @@ export const appRouter = router({
         return {
           decade: input.decade,
           cards,
+          wasFree,
+          freePacksRemaining,
           trophyBonusPoints: trophyBonus,
           newPoints: nextPoints + trophyBonus,
           newlyUnlockedTrophies,
@@ -1051,10 +1250,18 @@ export const appRouter = router({
         await evaluateAndUnlockTrophies(db, input.recipientUserId);
 
         const nextUsed = dailyGiftsUsed + 1;
+        const dailyRewardAwarded = await maybeAwardDailyMissionsReward(
+          db,
+          ctx.user.id,
+          today,
+          nextUsed
+        );
+
         return {
           success: true,
           dailyGiftsUsed: nextUsed,
           dailyGiftsRemaining: Math.max(0, MAX_DAILY_GIFTS - nextUsed),
+          dailyRewardAwarded,
         };
       }),
   }),

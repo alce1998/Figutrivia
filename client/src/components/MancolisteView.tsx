@@ -98,6 +98,12 @@ export function MancolisteView({
       toast.success(
         `Figurina regalata! Ti restano ${res.dailyGiftsRemaining}/${MAX_DAILY_GIFTS} regali oggi.`
       );
+      if ((res as any).dailyRewardAwarded > 0) {
+        toast.success(
+          `🎯 Missioni giornaliere completate! +${(res as any).dailyRewardAwarded} ⭐ Punti Indizio!`,
+          { duration: 5000 }
+        );
+      }
       if (fromModal) {
         setJustGifted(true);
         setTimeout(() => {
@@ -148,6 +154,12 @@ export function MancolisteView({
           `🏆 ${player.name} sbloccato nel tuo album! +${res.pointsAwarded} pt`,
           { duration: 4000 }
         );
+        if ((res as any).dailyRewardAwarded > 0) {
+          toast.success(
+            `🎯 Missioni giornaliere completate! +${(res as any).dailyRewardAwarded} ⭐ Punti Indizio!`,
+            { duration: 5000 }
+          );
+        }
         for (const tid of res.newlyUnlockedTrophies) {
           const t = TROPHIES.find((x) => x.id === tid);
           if (t) {
