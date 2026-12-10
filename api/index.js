@@ -321,16 +321,45 @@ var cachedPlayers = null;
 var cachedById = null;
 var cachedCountsByDecade = null;
 var cachedMtimeMs = 0;
-function resolvePlayersPath() {
+var cachedDarkPlayers = null;
+var cachedDarkById = null;
+var cachedDarkMtimeMs = 0;
+function resolveDataPath(filename) {
   const candidates = [
-    path.join(process.cwd(), "client", "public", "data", "figutrivia_players.json"),
-    path.join(process.cwd(), "dist", "public", "data", "figutrivia_players.json"),
-    path.join(process.cwd(), "public", "data", "figutrivia_players.json")
+    path.join(process.cwd(), "client", "public", "data", filename),
+    path.join(process.cwd(), "dist", "public", "data", filename),
+    path.join(process.cwd(), "public", "data", filename)
   ];
   for (const p of candidates) {
     if (fs.existsSync(p)) return p;
   }
-  throw new Error("figutrivia_players.json not found");
+  return null;
+}
+function resolvePlayersPath() {
+  const p = resolveDataPath("figutrivia_players.json");
+  if (!p) throw new Error("figutrivia_players.json not found");
+  return p;
+}
+function ensureDarkLoaded() {
+  const filePath = resolveDataPath("figutrivia_dark_players.json");
+  if (!filePath) {
+    cachedDarkPlayers = [];
+    cachedDarkById = /* @__PURE__ */ new Map();
+    return;
+  }
+  const stat = fs.statSync(filePath);
+  if (cachedDarkPlayers && stat.mtimeMs === cachedDarkMtimeMs) return;
+  cachedDarkMtimeMs = stat.mtimeMs;
+  const raw = fs.readFileSync(filePath, "utf8");
+  const list = JSON.parse(raw).map((p) => ({
+    ...p,
+    is_dark: true
+  }));
+  cachedDarkPlayers = list;
+  cachedDarkById = /* @__PURE__ */ new Map();
+  for (const p of list) {
+    cachedDarkById.set(p.player_id, p);
+  }
 }
 function ensureLoaded() {
   const filePath = resolvePlayersPath();
@@ -357,9 +386,20 @@ function getAllPlayers() {
   ensureLoaded();
   return cachedPlayers;
 }
+function getDarkPlayers() {
+  ensureDarkLoaded();
+  return cachedDarkPlayers;
+}
+function isDarkPlayer(playerId) {
+  ensureDarkLoaded();
+  return cachedDarkById.has(playerId);
+}
 function getPlayerById(playerId) {
   ensureLoaded();
-  return cachedById.get(playerId);
+  const normal = cachedById.get(playerId);
+  if (normal) return normal;
+  ensureDarkLoaded();
+  return cachedDarkById.get(playerId);
 }
 function getCountsByDecade() {
   ensureLoaded();
@@ -612,6 +652,27 @@ function getRomeDateString() {
     month: "2-digit",
     day: "2-digit"
   }).format(/* @__PURE__ */ new Date());
+}
+async function hasUnlockedDarkSection(db, userId) {
+  const allNormal = getAllPlayers();
+  if (allNormal.length === 0) return false;
+  const [progRows, giftRows] = await Promise.all([
+    db.select({ playerId: figutriviaProgress.playerId }).from(figutriviaProgress).where(
+      and(
+        eq2(figutriviaProgress.userId, userId),
+        eq2(figutriviaProgress.solved, 1)
+      )
+    ),
+    db.select({ playerId: figutriviaMancolistaGifts.playerId }).from(figutriviaMancolistaGifts).where(eq2(figutriviaMancolistaGifts.recipientUserId, userId))
+  ]);
+  const solvedIds = /* @__PURE__ */ new Set();
+  for (const r of progRows) solvedIds.add(r.playerId);
+  for (const g of giftRows) solvedIds.add(g.playerId);
+  let normalSolved = 0;
+  for (const p of allNormal) {
+    if (solvedIds.has(p.player_id)) normalSolved++;
+  }
+  return normalSolved >= allNormal.length;
 }
 async function getOrCreateDailyState(db, userId, dateKey) {
   const existing = await db.select().from(figutriviaDailyState).where(
@@ -884,8 +945,15 @@ var appRouter = router({
           ex.unlockedByUsername = senderName;
         }
       }
+      const allNormal = getAllPlayers();
+      let normalSolvedCount = 0;
+      for (const p of allNormal) {
+        if (progByPlayerId.get(p.player_id)?.solved) normalSolvedCount++;
+      }
+      const darkSectionUnlocked = allNormal.length > 0 && normalSolvedCount >= allNormal.length;
       return {
         progress: progressList,
+        darkSectionUnlocked,
         points: (pointsRows[0]?.points ?? 0) + dailyRewardJustAwarded,
         totalEarned: (pointsRows[0]?.totalEarned ?? 0) + dailyRewardJustAwarded,
         achievements: achRows.map((a) => ({
@@ -918,6 +986,15 @@ var appRouter = router({
         }))
       };
     }),
+    getDarkPlayers: protectedProcedure.query(async ({ ctx }) => {
+      const db = await getDb();
+      if (!db) throw new Error("Database not available");
+      const unlocked = await hasUnlockedDarkSection(db, ctx.user.id);
+      if (!unlocked) {
+        return { unlocked: false, players: [] };
+      }
+      return { unlocked: true, players: getDarkPlayers() };
+    }),
     guessPlayer: protectedProcedure.input(
       z.object({
         playerId: z.string().min(1).max(64),
@@ -932,6 +1009,15 @@ var appRouter = router({
           code: "NOT_FOUND",
           message: "Giocatore non trovato."
         });
+      }
+      if (isDarkPlayer(player.player_id)) {
+        const unlocked = await hasUnlockedDarkSection(db, ctx.user.id);
+        if (!unlocked) {
+          throw new TRPCError2({
+            code: "FORBIDDEN",
+            message: "Completa prima tutti gli album per sbloccare la Sezione Oscura."
+          });
+        }
       }
       const isCorrect = matchesPlayerName(input.guess, player.name);
       if (!isCorrect) {
@@ -1041,6 +1127,15 @@ var appRouter = router({
           code: "NOT_FOUND",
           message: "Giocatore non trovato."
         });
+      }
+      if (isDarkPlayer(player.player_id)) {
+        const unlocked = await hasUnlockedDarkSection(db, ctx.user.id);
+        if (!unlocked) {
+          throw new TRPCError2({
+            code: "FORBIDDEN",
+            message: "Completa prima tutti gli album per sbloccare la Sezione Oscura."
+          });
+        }
       }
       const existing = await db.select().from(figutriviaProgress).where(
         and(
@@ -1296,6 +1391,12 @@ var appRouter = router({
           message: "Giocatore non trovato."
         });
       }
+      if (isDarkPlayer(player.player_id)) {
+        throw new TRPCError2({
+          code: "BAD_REQUEST",
+          message: "Le figurine della Sezione Oscura non possono essere inserite nella Mancolista."
+        });
+      }
       const existing = await db.select().from(figutriviaMancolista).where(
         and(
           eq2(figutriviaMancolista.userId, ctx.user.id),
@@ -1399,6 +1500,12 @@ var appRouter = router({
         throw new TRPCError2({
           code: "NOT_FOUND",
           message: "Giocatore non trovato."
+        });
+      }
+      if (isDarkPlayer(player.player_id)) {
+        throw new TRPCError2({
+          code: "BAD_REQUEST",
+          message: "Le figurine della Sezione Oscura non possono essere regalate."
         });
       }
       const senderSolved = await db.select({ id: figutriviaProgress.id }).from(figutriviaProgress).where(

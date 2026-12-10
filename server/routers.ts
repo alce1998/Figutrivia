@@ -30,8 +30,15 @@ import {
   getPointsForSection,
   matchesPlayerName,
   type AlbumDecadeKey,
+  type FigurinaPlayer,
 } from "../shared/figutrivia";
-import { getAllPlayers, getCountsByDecade, getPlayerById } from "./dataLoader";
+import {
+  getAllPlayers,
+  getCountsByDecade,
+  getDarkPlayers,
+  getPlayerById,
+  isDarkPlayer,
+} from "./dataLoader";
 import { getDb } from "./db";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { ENV } from "./_core/env";
@@ -44,6 +51,37 @@ function getRomeDateString(): string {
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
+}
+
+async function hasUnlockedDarkSection(
+  db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
+  userId: number
+): Promise<boolean> {
+  const allNormal = getAllPlayers();
+  if (allNormal.length === 0) return false;
+  const [progRows, giftRows] = await Promise.all([
+    db
+      .select({ playerId: figutriviaProgress.playerId })
+      .from(figutriviaProgress)
+      .where(
+        and(
+          eq(figutriviaProgress.userId, userId),
+          eq(figutriviaProgress.solved, 1)
+        )
+      ),
+    db
+      .select({ playerId: figutriviaMancolistaGifts.playerId })
+      .from(figutriviaMancolistaGifts)
+      .where(eq(figutriviaMancolistaGifts.recipientUserId, userId)),
+  ]);
+  const solvedIds = new Set<string>();
+  for (const r of progRows) solvedIds.add(r.playerId);
+  for (const g of giftRows) solvedIds.add(g.playerId);
+  let normalSolved = 0;
+  for (const p of allNormal) {
+    if (solvedIds.has(p.player_id)) normalSolved++;
+  }
+  return normalSolved >= allNormal.length;
 }
 
 async function getOrCreateDailyState(
@@ -437,8 +475,17 @@ export const appRouter = router({
         }
       }
 
+      const allNormal = getAllPlayers();
+      let normalSolvedCount = 0;
+      for (const p of allNormal) {
+        if (progByPlayerId.get(p.player_id)?.solved) normalSolvedCount++;
+      }
+      const darkSectionUnlocked =
+        allNormal.length > 0 && normalSolvedCount >= allNormal.length;
+
       return {
         progress: progressList,
+        darkSectionUnlocked,
         points: (pointsRows[0]?.points ?? 0) + dailyRewardJustAwarded,
         totalEarned: (pointsRows[0]?.totalEarned ?? 0) + dailyRewardJustAwarded,
         achievements: achRows.map((a) => ({
@@ -474,6 +521,16 @@ export const appRouter = router({
       };
     }),
 
+    getDarkPlayers: protectedProcedure.query(async ({ ctx }) => {
+      const db = await getDb();
+      if (!db) throw new Error("Database not available");
+      const unlocked = await hasUnlockedDarkSection(db, ctx.user.id);
+      if (!unlocked) {
+        return { unlocked: false as const, players: [] as FigurinaPlayer[] };
+      }
+      return { unlocked: true as const, players: getDarkPlayers() };
+    }),
+
     guessPlayer: protectedProcedure
       .input(
         z.object({
@@ -491,6 +548,17 @@ export const appRouter = router({
             code: "NOT_FOUND",
             message: "Giocatore non trovato.",
           });
+        }
+
+        if (isDarkPlayer(player.player_id)) {
+          const unlocked = await hasUnlockedDarkSection(db, ctx.user.id);
+          if (!unlocked) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message:
+                "Completa prima tutti gli album per sbloccare la Sezione Oscura.",
+            });
+          }
         }
 
         const isCorrect = matchesPlayerName(input.guess, player.name);
@@ -638,6 +706,17 @@ export const appRouter = router({
             code: "NOT_FOUND",
             message: "Giocatore non trovato.",
           });
+        }
+
+        if (isDarkPlayer(player.player_id)) {
+          const unlocked = await hasUnlockedDarkSection(db, ctx.user.id);
+          if (!unlocked) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message:
+                "Completa prima tutti gli album per sbloccare la Sezione Oscura.",
+            });
+          }
         }
 
         const existing = await db
@@ -982,6 +1061,14 @@ export const appRouter = router({
           });
         }
 
+        if (isDarkPlayer(player.player_id)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message:
+              "Le figurine della Sezione Oscura non possono essere inserite nella Mancolista.",
+          });
+        }
+
         const existing = await db
           .select()
           .from(figutriviaMancolista)
@@ -1133,6 +1220,14 @@ export const appRouter = router({
           throw new TRPCError({
             code: "NOT_FOUND",
             message: "Giocatore non trovato.",
+          });
+        }
+
+        if (isDarkPlayer(player.player_id)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message:
+              "Le figurine della Sezione Oscura non possono essere regalate.",
           });
         }
 

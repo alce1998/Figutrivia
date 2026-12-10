@@ -17,6 +17,7 @@ import {
   Heart,
   LogIn,
   LogOut,
+  Moon,
   PackageOpen,
   Sparkles,
   Star,
@@ -107,7 +108,11 @@ function FigurinaThumb({
       onContextMenu={(e) => e.preventDefault()}
       onDragStart={(e) => e.preventDefault()}
       title={`#${player.numero}`}
-      className={`relative aspect-[3/4] cursor-pointer border-3 border-black bg-gray-200 overflow-hidden select-none shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:shadow-[5px_5px_0px_0px_rgba(0,0,0,1)] hover:-translate-y-0.5 transition-all group ${
+      className={`relative aspect-[3/4] cursor-pointer border-3 ${
+        player.is_dark
+          ? "bg-zinc-900 dark-foil-card"
+          : "border-black bg-gray-200 shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:shadow-[5px_5px_0px_0px_rgba(0,0,0,1)]"
+      } overflow-hidden select-none hover:-translate-y-0.5 transition-all group ${
         isSolved ? "ring-3 ring-emerald-500" : ""
       }`}
     >
@@ -123,19 +128,30 @@ function FigurinaThumb({
           }`}
         />
       )}
+      {player.is_dark && <div className="dark-foil-sheen" />}
       {!loaded && (
-        <div className="absolute inset-0 bg-gray-200 animate-pulse" />
+        <div
+          className={`absolute inset-0 animate-pulse ${
+            player.is_dark ? "bg-zinc-800" : "bg-gray-200"
+          }`}
+        />
       )}
 
       {/* Numero figurina */}
       {!isSolved && (
-        <div className="absolute top-1.5 left-1.5 z-20 bg-black/85 text-white font-mono font-bold text-[10px] px-1.5 py-0.5 border border-white/40 pointer-events-none">
+        <div
+          className={`absolute top-1.5 left-1.5 z-20 font-mono font-bold text-[10px] px-1.5 py-0.5 border pointer-events-none ${
+            player.is_dark
+              ? "bg-black/90 text-amber-300 border-amber-400/60"
+              : "bg-black/85 text-white border-white/40"
+          }`}
+        >
           #{player.numero}
         </div>
       )}
 
-      {/* Tasto Cuore Mancolista sulle figurine non sbloccate */}
-      {!isSolved && (
+      {/* Tasto Cuore Mancolista sulle figurine non sbloccate (vietato nella Sezione Oscura) */}
+      {!isSolved && !player.is_dark && (
         <button
           type="button"
           onClick={onToggleMancolista}
@@ -239,6 +255,19 @@ export default function App() {
       refetchOnWindowFocus: true,
     });
 
+  const darkSectionUnlocked = Boolean(albumState?.darkSectionUnlocked);
+  const { data: darkPlayersData } = trpc.album.getDarkPlayers.useQuery(
+    undefined,
+    {
+      enabled: Boolean(user && darkSectionUnlocked),
+    }
+  );
+  const darkPlayers = useMemo(
+    () => (darkPlayersData?.unlocked ? darkPlayersData.players : []),
+    [darkPlayersData]
+  );
+  const [darkModeSection, setDarkModeSection] = useState(false);
+
   const [seenGiftIds, setSeenGiftIds] = useState<Set<number>>(new Set());
 
   useEffect(() => {
@@ -293,16 +322,16 @@ export default function App() {
   const autoShownFreePacksKeyRef = useRef<string | null>(null);
 
   const playersById = useMemo(
-    () => new Map(players.map((p) => [p.player_id, p])),
-    [players]
+    () => new Map([...players, ...darkPlayers].map((p) => [p.player_id, p])),
+    [players, darkPlayers]
   );
 
   const allPlayerNames = useMemo(
     () =>
-      Array.from(new Set(players.map((p) => p.name))).sort((a, b) =>
-        a.localeCompare(b)
-      ),
-    [players]
+      Array.from(
+        new Set([...players, ...darkPlayers].map((p) => p.name))
+      ).sort((a, b) => a.localeCompare(b)),
+    [players, darkPlayers]
   );
 
   const progressMap = useMemo(() => {
@@ -384,13 +413,39 @@ export default function App() {
     return map;
   }, [players]);
 
-  const decadePlayers = useMemo(
-    () =>
-      activeDecade
-        ? players.filter((p) => p.album_decade === activeDecade)
-        : [],
-    [players, activeDecade]
+  const isDarkSectionActive = Boolean(
+    darkSectionUnlocked && darkModeSection && activeDecade
   );
+
+  const { darkTotalsByDecade, darkSolvedByDecade } = useMemo(() => {
+    const totals: Record<AlbumDecadeKey, number> = {
+      "1980-89": 0,
+      "1990-99": 0,
+      "2000-09": 0,
+      "2010-19": 0,
+      "2020-oggi": 0,
+    };
+    const solved: Record<AlbumDecadeKey, number> = {
+      "1980-89": 0,
+      "1990-99": 0,
+      "2000-09": 0,
+      "2010-19": 0,
+      "2020-oggi": 0,
+    };
+    for (const p of darkPlayers) {
+      totals[p.album_decade] = (totals[p.album_decade] || 0) + 1;
+      if (solvedSet.has(p.player_id)) {
+        solved[p.album_decade] = (solved[p.album_decade] || 0) + 1;
+      }
+    }
+    return { darkTotalsByDecade: totals, darkSolvedByDecade: solved };
+  }, [darkPlayers, solvedSet]);
+
+  const decadePlayers = useMemo(() => {
+    if (!activeDecade) return [];
+    const source = isDarkSectionActive ? darkPlayers : players;
+    return source.filter((p) => p.album_decade === activeDecade);
+  }, [players, darkPlayers, activeDecade, isDarkSectionActive]);
 
   const ranges = useMemo(() => {
     const total = decadePlayers.length;
@@ -1038,69 +1093,138 @@ export default function App() {
       )}
 
       {activeTab === "album" && !selectedPlayer && activeDecade && (
-        <div className="flex-1 flex flex-col min-h-0">
+        <div
+          className={`flex-1 flex flex-col min-h-0 ${
+            isDarkSectionActive ? "bg-zinc-950 text-amber-100" : ""
+          }`}
+        >
           {/* Active Album Header + Ranges & Status filter */}
-          <div className="bg-white border-b-2 sm:border-b-4 border-black px-2 py-1.5 sm:px-4 sm:py-2.5 space-y-1.5 flex-shrink-0">
+          <div
+            className={`border-b-2 sm:border-b-4 px-2 py-1.5 sm:px-4 sm:py-2.5 space-y-1.5 flex-shrink-0 ${
+              isDarkSectionActive
+                ? "bg-zinc-900 border-amber-500/70 text-amber-100"
+                : "bg-white border-black"
+            }`}
+          >
             <div className="max-w-7xl mx-auto space-y-1.5">
               {/* Row 1: Back to 5 Albums + Current Album Title & Completion % */}
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 min-w-0">
                   <button
                     type="button"
-                    onClick={() => setActiveDecade(null)}
+                    onClick={() => {
+                      setActiveDecade(null);
+                      setDarkModeSection(false);
+                    }}
                     title="Torna alla selezione Album"
-                    className="px-2 py-0.5 sm:px-2.5 sm:py-1 bg-white hover:bg-gray-100 text-black font-bold text-xs uppercase border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] flex items-center gap-1 flex-shrink-0"
+                    className={`px-2 py-0.5 sm:px-2.5 sm:py-1 font-bold text-xs uppercase border-2 flex items-center gap-1 flex-shrink-0 ${
+                      isDarkSectionActive
+                        ? "bg-zinc-800 hover:bg-zinc-700 text-amber-200 border-amber-400/70 shadow-[2px_2px_0px_0px_rgba(212,175,55,0.5)]"
+                        : "bg-white hover:bg-gray-100 text-black border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]"
+                    }`}
                   >
                     <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                     <span className="hidden sm:inline">Album</span>
                   </button>
                   <span
                     className={`${
-                      ALBUM_DECADES.find((d) => d.key === activeDecade)
-                        ?.badgeColor ?? "bg-amber-400"
-                    } px-2 py-0.5 border-2 border-black font-display font-black uppercase text-xs sm:text-sm truncate`}
+                      isDarkSectionActive
+                        ? "bg-zinc-950 text-amber-300 border-amber-400"
+                        : `${
+                            ALBUM_DECADES.find((d) => d.key === activeDecade)
+                              ?.badgeColor ?? "bg-amber-400"
+                          } text-black border-black`
+                    } px-2 py-0.5 border-2 font-display font-black uppercase text-xs sm:text-sm truncate`}
                   >
-                    Album{" "}
+                    {isDarkSectionActive ? "🌙 Oscura • " : "Album "}
                     {ALBUM_DECADES.find((d) => d.key === activeDecade)?.label ||
                       activeDecade}
                   </span>
+
+                  {darkSectionUnlocked && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        savedScrollTopByDecade.current[activeDecade] = 0;
+                        if (gridContainerRef.current)
+                          gridContainerRef.current.scrollTop = 0;
+                        setSelectedRangeIdx(0);
+                        setStatusFilter((prev) =>
+                          !darkModeSection && prev === "mancolista"
+                            ? "all"
+                            : prev
+                        );
+                        setDarkModeSection((v) => !v);
+                      }}
+                      title="Passa tra l'Album normale e la Sezione Oscura segreta (30–49 presenze)"
+                      className={`px-2 py-0.5 font-display font-black uppercase text-[10px] sm:text-xs border-2 flex items-center gap-1 flex-shrink-0 transition-all ${
+                        isDarkSectionActive
+                          ? "bg-amber-400 hover:bg-amber-300 text-black border-amber-200 shadow-[2px_2px_0px_0px_rgba(250,204,21,0.5)]"
+                          : "bg-zinc-900 hover:bg-zinc-800 text-amber-300 border-amber-500 shadow-[2px_2px_0px_0px_rgba(212,175,55,0.7)]"
+                      }`}
+                    >
+                      <Moon className="w-3.5 h-3.5" />
+                      <span>
+                        {isDarkSectionActive
+                          ? "Torna all'Album"
+                          : `Oscura (${darkSolvedByDecade[activeDecade]}/${darkTotalsByDecade[activeDecade]})`}
+                      </span>
+                    </button>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
-                  <button
-                    type="button"
-                    disabled={buyPackMutation.isPending}
-                    onClick={() => handleBuyPack(activeDecade)}
-                    title={
-                      freePacksRemaining > 0
-                        ? `Sbusta gratis (${freePacksRemaining} rimasti oggi)`
-                        : `Sbusta un pacchetto da ${PACK_SIZE} figurine di questo album (${PACK_COST} pt)`
-                    }
-                    className={`px-2 py-0.5 font-display font-black uppercase text-[10px] sm:text-xs border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
-                      freePacksRemaining > 0
-                        ? "bg-emerald-500 hover:bg-emerald-600 text-white"
-                        : "bg-amber-400 hover:bg-amber-300 text-black"
+                  {!isDarkSectionActive && (
+                    <button
+                      type="button"
+                      disabled={buyPackMutation.isPending}
+                      onClick={() => handleBuyPack(activeDecade)}
+                      title={
+                        freePacksRemaining > 0
+                          ? `Sbusta gratis (${freePacksRemaining} rimasti oggi)`
+                          : `Sbusta un pacchetto da ${PACK_SIZE} figurine di questo album (${PACK_COST} pt)`
+                      }
+                      className={`px-2 py-0.5 font-display font-black uppercase text-[10px] sm:text-xs border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
+                        freePacksRemaining > 0
+                          ? "bg-emerald-500 hover:bg-emerald-600 text-white"
+                          : "bg-amber-400 hover:bg-amber-300 text-black"
+                      }`}
+                    >
+                      <PackageOpen className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Pacchetto</span>
+                      <span>
+                        {freePacksRemaining > 0
+                          ? `(GRATIS)`
+                          : `(${PACK_COST}⭐)`}
+                      </span>
+                    </button>
+                  )}
+                  <span
+                    className={`font-mono font-black text-xs px-2 py-0.5 border ${
+                      isDarkSectionActive
+                        ? "bg-zinc-950 text-amber-300 border-amber-400/70"
+                        : "bg-black text-amber-400 border-black"
                     }`}
                   >
-                    <PackageOpen className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Pacchetto</span>
-                    <span>
-                      {freePacksRemaining > 0
-                        ? `(GRATIS)`
-                        : `(${PACK_COST}⭐)`}
-                    </span>
-                  </button>
-                  <span className="font-mono font-black text-xs bg-black text-amber-400 px-2 py-0.5 border border-black">
-                    {solvedByDecade[activeDecade]}/{totalsByDecade[activeDecade]}{" "}
-                    (
-                    {totalsByDecade[activeDecade] > 0
-                      ? Math.round(
-                          (solvedByDecade[activeDecade] /
-                            totalsByDecade[activeDecade]) *
-                            100
-                        )
-                      : 0}
-                    %)
+                    {isDarkSectionActive
+                      ? `${darkSolvedByDecade[activeDecade]}/${darkTotalsByDecade[activeDecade]} (${
+                          darkTotalsByDecade[activeDecade] > 0
+                            ? Math.round(
+                                (darkSolvedByDecade[activeDecade] /
+                                  darkTotalsByDecade[activeDecade]) *
+                                  100
+                              )
+                            : 0
+                        }%)`
+                      : `${solvedByDecade[activeDecade]}/${totalsByDecade[activeDecade]} (${
+                          totalsByDecade[activeDecade] > 0
+                            ? Math.round(
+                                (solvedByDecade[activeDecade] /
+                                  totalsByDecade[activeDecade]) *
+                                  100
+                              )
+                            : 0
+                        }%)`}
                   </span>
                 </div>
               </div>
@@ -1157,7 +1281,9 @@ export default function App() {
                   <option value="all">Tutte</option>
                   <option value="unsolved">Da trovare</option>
                   <option value="solved">Indovinate</option>
-                  <option value="mancolista">❤️ Manco</option>
+                  {!isDarkSectionActive && (
+                    <option value="mancolista">❤️ Manco</option>
+                  )}
                 </select>
 
                 {/* Desktop status filter buttons */}
@@ -1167,7 +1293,9 @@ export default function App() {
                       { key: "all", label: "Tutte" },
                       { key: "unsolved", label: "Da indovinare" },
                       { key: "solved", label: "Indovinate" },
-                      { key: "mancolista", label: "❤️ Mancolista" },
+                      ...(!isDarkSectionActive
+                        ? [{ key: "mancolista" as const, label: "❤️ Mancolista" }]
+                        : []),
                     ] as const
                   ).map((f) => (
                     <button
@@ -1207,9 +1335,27 @@ export default function App() {
                 setCompactMobileFilters(false);
               }
             }}
-            className="flex-1 overflow-y-auto p-2 sm:p-4 bg-gray-50"
+            className={`flex-1 overflow-y-auto p-2 sm:p-4 ${
+              isDarkSectionActive ? "bg-zinc-950" : "bg-gray-50"
+            }`}
           >
-            <div className="max-w-7xl mx-auto">
+            <div className="max-w-7xl mx-auto space-y-2.5">
+              {isDarkSectionActive && (
+                <div className="bg-zinc-900 border-2 border-amber-400/70 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-amber-200 shadow-[3px_3px_0px_0px_rgba(212,175,55,0.4)]">
+                  <div className="flex items-center gap-2 text-xs font-bold">
+                    <Moon className="w-4 h-4 text-amber-400 flex-shrink-0" />
+                    <span>
+                      <strong className="uppercase text-amber-300">
+                        Sezione Oscura Segreta
+                      </strong>{" "}
+                      • Giocatori con 30–49 presenze in Serie A
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-bold uppercase bg-black/70 text-amber-300 border border-amber-500/60 px-2 py-0.5">
+                    No Mancolista • No Regali
+                  </span>
+                </div>
+              )}
               {loadingPlayers ? (
                 <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 gap-2 sm:gap-3">
                   {Array.from({ length: 24 }).map((_, i) => (
@@ -1246,7 +1392,11 @@ export default function App() {
 
       {/* Player Detail View */}
       {activeTab === "album" && selectedPlayer && (
-        <div className="flex-1 overflow-y-auto bg-gray-50 px-2.5 pt-1.5 pb-6 sm:p-4 md:p-5">
+        <div
+          className={`flex-1 overflow-y-auto px-2.5 pt-1.5 pb-6 sm:p-4 md:p-5 ${
+            selectedPlayer.is_dark ? "bg-zinc-950" : "bg-gray-50"
+          }`}
+        >
           <div className="max-w-xl w-full mx-auto space-y-1.5 sm:space-y-3">
             {/* Top Navigation Bar inside Detail: [<-]   [ <- | #numero | -> ]   [ ] */}
             <div className="flex items-center justify-between gap-2">
@@ -1270,13 +1420,19 @@ export default function App() {
                   }
                   title="Figurina precedente"
                   aria-label="Figurina precedente"
-                  className="p-1 sm:p-1.5 bg-white hover:bg-gray-100 border-2 border-black font-bold text-xs shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] disabled:opacity-40"
+                  className="p-1 sm:p-1.5 bg-white hover:bg-gray-100 text-black border-2 border-black font-bold text-xs shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] disabled:opacity-40"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
 
-                <span className="font-display font-black text-xs sm:text-sm uppercase bg-amber-400 px-3 py-0.5 sm:py-1 border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] min-w-[60px] text-center">
-                  #{selectedPlayer.numero}
+                <span
+                  className={`font-display font-black text-xs sm:text-sm uppercase px-3 py-0.5 sm:py-1 border-2 min-w-[60px] text-center ${
+                    selectedPlayer.is_dark
+                      ? "bg-zinc-900 text-amber-300 border-amber-400 shadow-[2px_2px_0px_0px_rgba(212,175,55,0.6)]"
+                      : "bg-amber-400 text-black border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]"
+                  }`}
+                >
+                  {selectedPlayer.is_dark ? "🌙 " : ""}#{selectedPlayer.numero}
                 </span>
 
                 <button
@@ -1291,7 +1447,7 @@ export default function App() {
                   }
                   title="Figurina successiva"
                   aria-label="Figurina successiva"
-                  className="p-1 sm:p-1.5 bg-white hover:bg-gray-100 border-2 border-black font-bold text-xs shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] disabled:opacity-40"
+                  className="p-1 sm:p-1.5 bg-white hover:bg-gray-100 text-black border-2 border-black font-bold text-xs shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] disabled:opacity-40"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -1300,11 +1456,15 @@ export default function App() {
               <div className="w-7" />
             </div>
 
-            {/* Enlarged Sticker: large 3:4 card (268x357px on mobile, ~70px shorter than original 320x427px max-w-xs so it stays big with ~1cm bottom margin and 0 distortion) */}
+            {/* Enlarged Sticker */}
             <div
               onContextMenu={(e) => e.preventDefault()}
               onDragStart={(e) => e.preventDefault()}
-              className="relative w-[268px] sm:w-72 mx-auto aspect-[3/4] border-3 sm:border-4 border-black bg-white select-none shadow-[5px_5px_0px_0px_rgba(0,0,0,1)] sm:shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] overflow-hidden"
+              className={`relative w-[268px] sm:w-72 mx-auto aspect-[3/4] border-3 sm:border-4 select-none overflow-hidden ${
+                selectedPlayer.is_dark
+                  ? "bg-zinc-900 dark-foil-card"
+                  : "border-black bg-white shadow-[5px_5px_0px_0px_rgba(0,0,0,1)] sm:shadow-[8px_8px_0px_0px_rgba(0,0,0,1)]"
+              }`}
             >
               <ProtectedImage
                 src={selectedPlayer.photo_url}
@@ -1312,6 +1472,7 @@ export default function App() {
                 canvasWidth={480}
                 canvasHeight={640}
               />
+              {selectedPlayer.is_dark && <div className="dark-foil-sheen" />}
               {isSelectedSolved && (
                 <FigurinaSolvedOverlay
                   size="lg"
@@ -1322,9 +1483,9 @@ export default function App() {
               )}
             </div>
 
-            {/* Action buttons: ❤️ (count/50) + ⚠️ icon */}
+            {/* Action buttons: ❤️ (count/50) (nascosto nella Sezione Oscura) + ⚠️ icon */}
             <div className="flex items-center justify-center gap-2 flex-shrink-0">
-              {!isSelectedSolved && (
+              {!isSelectedSolved && !selectedPlayer.is_dark && (
                 <button
                   type="button"
                   onClick={() =>

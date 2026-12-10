@@ -43,3 +43,29 @@
   min-height: 0;
   min-width: 0;
 }
+
+/* Sezione Oscura: bordo dorato e leggera foilatura */
+.dark-foil-card {
+  border-color: #d4af37 !important;
+  box-shadow: 0 0 12px rgba(212, 175, 55, 0.35), 3px 3px 0px 0px rgba(212, 175, 55, 0.75);
+}
+
+.dark-foil-card:hover {
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.5), 4px 4px 0px 0px rgba(250, 204, 21, 0.85);
+}
+
+.dark-foil-sheen {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+  background: linear-gradient(
+    125deg,
+    rgba(255, 255, 255, 0) 15%,
+    rgba(250, 204, 21, 0.16) 35%,
+    rgba(255, 255, 255, 0.14) 45%,
+    rgba(212, 175, 55, 0.1) 58%,
+    rgba(255, 255, 255, 0) 78%
+  );
+  mix-blend-mode: soft-light;
+}

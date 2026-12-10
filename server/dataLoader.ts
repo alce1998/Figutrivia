@@ -7,16 +7,48 @@ let cachedById: Map<string, FigurinaPlayer> | null = null;
 let cachedCountsByDecade: Record<AlbumDecadeKey, number> | null = null;
 let cachedMtimeMs = 0;
 
-function resolvePlayersPath(): string {
+let cachedDarkPlayers: FigurinaPlayer[] | null = null;
+let cachedDarkById: Map<string, FigurinaPlayer> | null = null;
+let cachedDarkMtimeMs = 0;
+
+function resolveDataPath(filename: string): string | null {
   const candidates = [
-    path.join(process.cwd(), "client", "public", "data", "figutrivia_players.json"),
-    path.join(process.cwd(), "dist", "public", "data", "figutrivia_players.json"),
-    path.join(process.cwd(), "public", "data", "figutrivia_players.json"),
+    path.join(process.cwd(), "client", "public", "data", filename),
+    path.join(process.cwd(), "dist", "public", "data", filename),
+    path.join(process.cwd(), "public", "data", filename),
   ];
   for (const p of candidates) {
     if (fs.existsSync(p)) return p;
   }
-  throw new Error("figutrivia_players.json not found");
+  return null;
+}
+
+function resolvePlayersPath(): string {
+  const p = resolveDataPath("figutrivia_players.json");
+  if (!p) throw new Error("figutrivia_players.json not found");
+  return p;
+}
+
+function ensureDarkLoaded() {
+  const filePath = resolveDataPath("figutrivia_dark_players.json");
+  if (!filePath) {
+    cachedDarkPlayers = [];
+    cachedDarkById = new Map();
+    return;
+  }
+  const stat = fs.statSync(filePath);
+  if (cachedDarkPlayers && stat.mtimeMs === cachedDarkMtimeMs) return;
+  cachedDarkMtimeMs = stat.mtimeMs;
+  const raw = fs.readFileSync(filePath, "utf8");
+  const list = (JSON.parse(raw) as FigurinaPlayer[]).map((p) => ({
+    ...p,
+    is_dark: true,
+  }));
+  cachedDarkPlayers = list;
+  cachedDarkById = new Map();
+  for (const p of list) {
+    cachedDarkById.set(p.player_id, p);
+  }
 }
 
 function ensureLoaded() {
@@ -47,9 +79,22 @@ export function getAllPlayers(): FigurinaPlayer[] {
   return cachedPlayers!;
 }
 
+export function getDarkPlayers(): FigurinaPlayer[] {
+  ensureDarkLoaded();
+  return cachedDarkPlayers!;
+}
+
+export function isDarkPlayer(playerId: string): boolean {
+  ensureDarkLoaded();
+  return cachedDarkById!.has(playerId);
+}
+
 export function getPlayerById(playerId: string): FigurinaPlayer | undefined {
   ensureLoaded();
-  return cachedById!.get(playerId);
+  const normal = cachedById!.get(playerId);
+  if (normal) return normal;
+  ensureDarkLoaded();
+  return cachedDarkById!.get(playerId);
 }
 
 export function getCountsByDecade(): Record<AlbumDecadeKey, number> {

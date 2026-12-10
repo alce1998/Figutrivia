@@ -57,6 +57,7 @@ export interface FigurinaPlayer {
   album_decade: AlbumDecadeKey;
   nationality: string;
   position: string;
+  is_dark?: boolean;
 }
 
 export const HINT_COSTS = {
