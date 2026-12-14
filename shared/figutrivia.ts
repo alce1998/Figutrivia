@@ -74,9 +74,32 @@ export const PACK_COST = 20;
 export const PACK_SIZE = 5;
 export const TROPHY_REWARD_POINTS = 100;
 export const DAILY_FREE_PACKS = 2;
-export const DAILY_MISSION_GUESS_TARGET = 3;
-export const DAILY_MISSION_GIFT_TARGET = 5;
+export const DAILY_MISSION_PACK_MAX = 3;
+export const DAILY_MISSION_GUESS_MAX = 5;
+export const DAILY_MISSION_GIFT_MAX = 5;
 export const DAILY_MISSIONS_REWARD_POINTS = 50;
+
+function hashDateSeed(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export function getDailyMissionTargets(dateKey: string): {
+  packTarget: number;
+  guessTarget: number;
+  giftTarget: number;
+} {
+  return {
+    packTarget: (hashDateSeed(`${dateKey}:packs`) % DAILY_MISSION_PACK_MAX) + 1,
+    guessTarget:
+      (hashDateSeed(`${dateKey}:guesses`) % DAILY_MISSION_GUESS_MAX) + 1,
+    giftTarget: (hashDateSeed(`${dateKey}:gifts`) % DAILY_MISSION_GIFT_MAX) + 1,
+  };
+}
 
 /**
  * Calcola i punti indizio guadagnati indovinando un giocatore in base alla sezione dell'album:

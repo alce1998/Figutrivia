@@ -116,6 +116,7 @@ export const figutriviaDailyState = mysqlTable(
     dateKey: varchar("dateKey", { length: 10 }).notNull(), // YYYY-MM-DD (Europe/Rome)
     loginCompleted: int("loginCompleted").default(1).notNull(),
     freePacksUsed: int("freePacksUsed").default(0).notNull(),
+    packsOpenedCount: int("packsOpenedCount").default(0).notNull(),
     guessesCount: int("guessesCount").default(0).notNull(),
     rewardClaimed: int("rewardClaimed").default(0).notNull(),
     createdAt: timestamp("createdAt").defaultNow().notNull(),

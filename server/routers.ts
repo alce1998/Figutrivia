@@ -17,8 +17,6 @@ import {
   ALBUM_DECADES,
   DAILY_FREE_PACKS,
   DAILY_MISSIONS_REWARD_POINTS,
-  DAILY_MISSION_GIFT_TARGET,
-  DAILY_MISSION_GUESS_TARGET,
   HINT_COSTS,
   MAX_DAILY_GIFTS,
   MAX_MANCOLISTA_SIZE,
@@ -27,6 +25,7 @@ import {
   TROPHIES,
   TROPHY_REWARD_POINTS,
   getAlbumSections,
+  getDailyMissionTargets,
   getPointsForSection,
   matchesPlayerName,
   type AlbumDecadeKey,
@@ -107,6 +106,7 @@ async function getOrCreateDailyState(
       dateKey,
       loginCompleted: 1,
       freePacksUsed: 0,
+      packsOpenedCount: 0,
       guessesCount: 0,
       rewardClaimed: 0,
     });
@@ -150,10 +150,11 @@ async function maybeAwardDailyMissionsReward(
     giftsCount = Number(giftsRows[0]?.cnt ?? 0);
   }
 
+  const targets = getDailyMissionTargets(dateKey);
   const allCompleted =
-    daily.loginCompleted >= 1 &&
-    daily.guessesCount >= DAILY_MISSION_GUESS_TARGET &&
-    giftsCount >= DAILY_MISSION_GIFT_TARGET;
+    daily.packsOpenedCount >= targets.packTarget &&
+    daily.guessesCount >= targets.guessTarget &&
+    giftsCount >= targets.giftTarget;
 
   if (!allCompleted) return 0;
 
@@ -433,7 +434,9 @@ export const appRouter = router({
         dailyGiftsUsed
       );
       const dailyFreePacksUsed = dailyRowInitial?.freePacksUsed ?? 0;
+      const dailyPacksOpenedToday = dailyRowInitial?.packsOpenedCount ?? 0;
       const dailyGuessesToday = dailyRowInitial?.guessesCount ?? 0;
+      const dailyTargets = getDailyMissionTargets(today);
       const dailyRewardClaimed =
         (dailyRowInitial?.rewardClaimed ?? 0) === 1 ||
         dailyRewardJustAwarded > 0;
@@ -499,14 +502,16 @@ export const appRouter = router({
           dateKey: today,
           freePacksRemaining: Math.max(0, DAILY_FREE_PACKS - dailyFreePacksUsed),
           freePacksTotal: DAILY_FREE_PACKS,
-          loginDone: true,
+          packsOpenedToday: dailyPacksOpenedToday,
+          packTarget: dailyTargets.packTarget,
           guessesToday: dailyGuessesToday,
-          guessTarget: DAILY_MISSION_GUESS_TARGET,
+          guessTarget: dailyTargets.guessTarget,
           giftsToday: dailyGiftsUsed,
-          giftTarget: DAILY_MISSION_GIFT_TARGET,
+          giftTarget: dailyTargets.giftTarget,
           allCompleted:
-            dailyGuessesToday >= DAILY_MISSION_GUESS_TARGET &&
-            dailyGiftsUsed >= DAILY_MISSION_GIFT_TARGET,
+            dailyPacksOpenedToday >= dailyTargets.packTarget &&
+            dailyGuessesToday >= dailyTargets.guessTarget &&
+            dailyGiftsUsed >= dailyTargets.giftTarget,
           rewardClaimed: dailyRewardClaimed,
           rewardPoints: DAILY_MISSIONS_REWARD_POINTS,
         },
@@ -1031,6 +1036,21 @@ export const appRouter = router({
             ? await evaluateAndUnlockTrophies(db, ctx.user.id)
             : [];
 
+        // Aggiorna missione giornaliera "apri X pacchetti"
+        if (daily) {
+          await db
+            .update(figutriviaDailyState)
+            .set({
+              packsOpenedCount: sql`${figutriviaDailyState.packsOpenedCount} + 1`,
+            })
+            .where(eq(figutriviaDailyState.id, daily.id));
+        }
+        const dailyRewardAwarded = await maybeAwardDailyMissionsReward(
+          db,
+          ctx.user.id,
+          today
+        );
+
         const trophyBonus =
           newlyUnlockedTrophies.length * TROPHY_REWARD_POINTS;
 
@@ -1040,7 +1060,8 @@ export const appRouter = router({
           wasFree,
           freePacksRemaining,
           trophyBonusPoints: trophyBonus,
-          newPoints: nextPoints + trophyBonus,
+          dailyRewardAwarded,
+          newPoints: nextPoints + trophyBonus + dailyRewardAwarded,
           newlyUnlockedTrophies,
         };
       }),

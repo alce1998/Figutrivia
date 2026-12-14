@@ -582,6 +582,13 @@ export default function App() {
       setOpenedPack({ decade, cards: mapped });
       await refetchAlbumState();
 
+      if ((res as any).dailyRewardAwarded > 0) {
+        toast.success(
+          `🎯 Missioni giornaliere completate! +${(res as any).dailyRewardAwarded} ⭐ Punti Indizio!`,
+          { duration: 5000 }
+        );
+      }
+
       for (const tid of res.newlyUnlockedTrophies) {
         const t = TROPHIES.find((x) => x.id === tid);
         if (t) {

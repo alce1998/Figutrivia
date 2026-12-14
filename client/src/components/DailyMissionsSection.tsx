@@ -2,7 +2,6 @@ import React from "react";
 import {
   Check,
   Gift,
-  LogIn,
   PackageOpen,
   Sparkles,
   Star,
@@ -14,9 +13,8 @@ import {
   ALBUM_DECADES,
   DAILY_FREE_PACKS,
   DAILY_MISSIONS_REWARD_POINTS,
-  DAILY_MISSION_GIFT_TARGET,
-  DAILY_MISSION_GUESS_TARGET,
   PACK_SIZE,
+  getDailyMissionTargets,
   type AlbumDecadeKey,
 } from "@shared/figutrivia";
 
@@ -24,7 +22,8 @@ export interface DailyStateInfo {
   dateKey: string;
   freePacksRemaining: number;
   freePacksTotal: number;
-  loginDone: boolean;
+  packsOpenedToday: number;
+  packTarget: number;
   guessesToday: number;
   guessTarget: number;
   giftsToday: number;
@@ -47,33 +46,47 @@ export function DailyMissionsCard({
   onRequireAuth,
   onOpenFreePacks,
 }: DailyMissionsCardProps) {
-  const loginDone = isLoggedIn ? (daily?.loginDone ?? true) : false;
+  const fallbackTargets = getDailyMissionTargets(
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Europe/Rome",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date())
+  );
+
+  const packTarget = daily?.packTarget ?? fallbackTargets.packTarget;
+  const guessTarget = daily?.guessTarget ?? fallbackTargets.guessTarget;
+  const giftTarget = daily?.giftTarget ?? fallbackTargets.giftTarget;
+
+  const packsOpenedToday = Math.min(
+    packTarget,
+    isLoggedIn ? (daily?.packsOpenedToday ?? 0) : 0
+  );
   const guessesToday = Math.min(
-    daily?.guessTarget ?? DAILY_MISSION_GUESS_TARGET,
-    daily?.guessesToday ?? 0
+    guessTarget,
+    isLoggedIn ? (daily?.guessesToday ?? 0) : 0
   );
-  const guessTarget = daily?.guessTarget ?? DAILY_MISSION_GUESS_TARGET;
   const giftsToday = Math.min(
-    daily?.giftTarget ?? DAILY_MISSION_GIFT_TARGET,
-    daily?.giftsToday ?? 0
+    giftTarget,
+    isLoggedIn ? (daily?.giftsToday ?? 0) : 0
   );
-  const giftTarget = daily?.giftTarget ?? DAILY_MISSION_GIFT_TARGET;
   const freePacksRemaining = isLoggedIn
     ? (daily?.freePacksRemaining ?? 0)
     : DAILY_FREE_PACKS;
 
   const missions = [
     {
-      id: "login",
-      title: "Accesso al gioco",
-      progress: loginDone ? 1 : 0,
-      target: 1,
-      done: loginDone,
-      icon: LogIn,
+      id: "packs",
+      title: `Apri ${packTarget} ${packTarget === 1 ? "pacchetto" : "pacchetti"}`,
+      progress: packsOpenedToday,
+      target: packTarget,
+      done: packsOpenedToday >= packTarget,
+      icon: PackageOpen,
     },
     {
       id: "guess",
-      title: `Trova ${guessTarget} giocatori`,
+      title: `Trova ${guessTarget} ${guessTarget === 1 ? "giocatore" : "giocatori"}`,
       progress: guessesToday,
       target: guessTarget,
       done: guessesToday >= guessTarget,
@@ -81,7 +94,7 @@ export function DailyMissionsCard({
     },
     {
       id: "gift",
-      title: `Regala ${giftTarget} carte`,
+      title: `Regala ${giftTarget} ${giftTarget === 1 ? "figurina" : "figurine"}`,
       progress: giftsToday,
       target: giftTarget,
       done: giftsToday >= giftTarget,

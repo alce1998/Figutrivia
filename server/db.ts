@@ -130,6 +130,7 @@ export async function ensureFiguTriviaTables(db: ReturnType<typeof drizzle>) {
       dateKey VARCHAR(10) NOT NULL,
       loginCompleted INT NOT NULL DEFAULT 1,
       freePacksUsed INT NOT NULL DEFAULT 0,
+      packsOpenedCount INT NOT NULL DEFAULT 0,
       guessesCount INT NOT NULL DEFAULT 0,
       rewardClaimed INT NOT NULL DEFAULT 0,
       createdAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -137,6 +138,16 @@ export async function ensureFiguTriviaTables(db: ReturnType<typeof drizzle>) {
       UNIQUE KEY figutrivia_daily_user_date_idx (userId, dateKey)
     )`)
   );
+
+  try {
+    await db.execute(
+      sql.raw(
+        `ALTER TABLE figutrivia_daily_state ADD COLUMN packsOpenedCount INT NOT NULL DEFAULT 0`
+      )
+    );
+  } catch {
+    // Column already exists
+  }
 }
 
 export function hashPassword(password: string): string {
